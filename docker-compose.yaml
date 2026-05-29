@@ -1,0 +1,137 @@
+networks:
+  grafana-demo:
+    driver: bridge
+
+volumes:
+  mimir-data:
+  loki-data:
+  tempo-data:
+
+services:
+
+  # Mimir
+  mimir:
+    image: grafana/mimir:2.14.0
+    container_name: mimir
+    command: ["-config.file=/etc/mimir/mimir.yaml", "-target=all"]
+    volumes:
+      - ./config/mimir/mimir.yaml:/etc/mimir/mimir.yaml:ro
+      - mimir-data:/data/mimir
+    ports:
+      - "9009:9009"
+    networks:
+      - grafana-demo
+    restart: unless-stopped
+
+  # Loki
+  loki:
+    image: grafana/loki:3.4.2
+    container_name: loki
+    user: "root"
+    command: ["-config.file=/etc/loki/loki.yaml", "-target=all"]
+    volumes:
+      - ./config/loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/data/loki
+    ports:
+      - "3100:3100"
+    networks:
+      - grafana-demo
+    restart: unless-stopped
+
+  # Tempo
+  tempo:
+    image: grafana/tempo:2.7.1
+    container_name: tempo
+    user: "root"
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./config/tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/data/tempo
+    ports:
+      - "3200:3200"
+      - "4317:4317"
+      - "4318:4318"
+      - "6831:6831/udp"
+    networks:
+      - grafana-demo
+    restart: unless-stopped
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:11.6.0
+    container_name: grafana
+    user: "root"
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/etc/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+      - GF_AUTH_DISABLE_LOGIN_FORM=true
+    networks:
+      - grafana-demo
+    restart: unless-stopped
+
+  # Grafana Agent
+  agent:
+    image: grafana/agent:latest
+    container_name: agent
+    command: ["-config.file=/etc/agent/agent.yaml"]
+    volumes:
+      - ./config/agent/agent.yaml:/etc/agent/agent.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "12345:12345"
+    networks:
+      - grafana-demo
+    restart: unless-stopped
+
+  # k6 load generator
+  k6:
+    image: grafana/k6:latest
+    container_name: k6
+    command: ["run", "--out", "experimental-prometheus-rw", "/scripts/script.js"]
+    volumes:
+      - ./config/k6/script.js:/scripts/script.js:ro
+    environment:
+      - K6_PROMETHEUS_RW_SERVER_URL=http://mimir:9009/api/v1/push
+      - K6_PROMETHEUS_RW_TREND_AS_NATIVE_HISTOGRAM=false
+    networks:
+      - grafana-demo
+    restart: unless-stopped
+
+  # TNS — instrumented demo app (produces traces)
+  tns-db:
+    image: grafana/tns-db:latest
+    container_name: tns-db
+    networks:
+      - grafana-demo
+    restart: unless-stopped
+
+  tns-app:
+    image: grafana/tns-app:latest
+    container_name: tns-app
+    command: ["-log.level=debug", "http://tns-db:80"]
+    environment:
+      - JAEGER_AGENT_HOST=tempo
+      - JAEGER_AGENT_PORT=6831
+      - JAEGER_SAMPLER_TYPE=const
+      - JAEGER_SAMPLER_PARAM=1
+    networks:
+      - grafana-demo
+    restart: unless-stopped
+
+  tns-loadgen:
+    image: grafana/tns-loadgen:latest
+    container_name: tns-loadgen
+    command: ["-log.level=debug", "http://tns-app:80"]
+    environment:
+      - JAEGER_AGENT_HOST=tempo
+      - JAEGER_AGENT_PORT=6831
+      - JAEGER_SAMPLER_TYPE=const
+      - JAEGER_SAMPLER_PARAM=1
+    networks:
+      - grafana-demo
+    restart: unless-stopped

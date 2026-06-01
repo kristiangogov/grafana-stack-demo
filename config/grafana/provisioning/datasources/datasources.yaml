@@ -1,18 +1,29 @@
 apiVersion: 1
 
 datasources:
+
   - name: Mimir
     type: prometheus
     uid: mimir
     url: http://mimir:9009/prometheus
     isDefault: true
     editable: false
+    jsonData:
+      exemplarTraceIdDestinations:
+        - name: traceID
+          datasourceUid: tempo
 
   - name: Loki
     type: loki
     uid: loki
     url: http://loki:3100
     editable: false
+    jsonData:
+      derivedFields:
+        - name: traceID
+          matcherRegex: "traceID=(\\w+)"
+          url: "$${__value.raw}"
+          datasourceUid: tempo
 
   - name: Tempo
     type: tempo
@@ -24,9 +35,20 @@ datasources:
         datasourceUid: loki
         filterByTraceID: true
         filterBySpanID: false
+        customQuery: true
+        query: '{container="/tns-app"} | logfmt | traceID="${__trace.traceId}"'
       tracesToMetrics:
         datasourceUid: mimir
+        queries:
+          - name: Request Rate
+            query: 'rate(traces_spanmetrics_calls_total{service="$${__span.tags.service.name}"}[1m])'
+          - name: Error Rate
+            query: 'rate(traces_spanmetrics_calls_total{service="$${__span.tags.service.name}", status_code="STATUS_CODE_ERROR"}[1m])'
       serviceMap:
         datasourceUid: mimir
       nodeGraph:
         enabled: true
+      search:
+        hide: false
+      lokiSearch:
+        datasourceUid: loki
